@@ -1,7 +1,5 @@
 """Current Card/SD location retention with explicit synthetic wire transport."""
 
-from contextlib import ExitStack
-
 import pytest
 
 from opendbc.car import gen_empty_fingerprint
@@ -42,7 +40,7 @@ def test_location_loss_retains_existing_stock_lateral_intent(monkeypatch, candid
 @pytest.mark.parametrize('candidate', (CAR.CHRYSLER_PACIFICA_2018, CAR.RAM_1500_5TH_GEN))
 @pytest.mark.parametrize('fault', ('native_denial', 'native_invalid', 'panda_rx', 'relay', 'permanent_eps',
   'invalid_can', 'can_timeout', 'door', 'seatbelt', 'brake', 'regen', 'gas', 'physical_cancel', 'reverse', 'unknown_gear',
-  'extra_user', 'hard_event', 'epoch', 'session', 'expired', 'future_source', 'no_baseline'))
+  'extra_user', 'hard_event', 'epoch', 'session', 'expired', 'future_source', 'no_baseline', 'configured_cancel'))
 def test_location_retention_rejects_independent_faults(monkeypatch, candidate, fault):
   monkeypatch.setattr(shared_cases, 'stock_family_callers', chrysler_callers)
   shared_cases.test_stock_location_never_retains_intent_through_independent_fault(candidate, fault)

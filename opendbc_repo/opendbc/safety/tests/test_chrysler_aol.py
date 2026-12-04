@@ -126,7 +126,6 @@ class TestChryslerAolSafety(unittest.TestCase):
         self.feed(25, main=True)
         self.assertEqual(self.native.aol_get_permission_mask(), 1)
 
-
   def test_repeated_gear_missing_eps_wrong_bus_source_and_host_expiry_deny(self):
     for candidate in (CAR.CHRYSLER_PACIFICA_2018, CAR.RAM_1500_5TH_GEN):
       for reason in ('gear', 'repeat', 'eps', 'lease'):
