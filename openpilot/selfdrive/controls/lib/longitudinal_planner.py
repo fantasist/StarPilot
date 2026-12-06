@@ -38,8 +38,8 @@ from openpilot.starpilot.longitudinal.throttle_gate import ModelThrottleGate
 from openpilot.starpilot.longitudinal.ioniq6_start import eligible as ioniq6_long_eligible
 from openpilot.starpilot.longitudinal.lane_change_gap import LaneChangeGap, project as project_lane_gap
 from openpilot.starpilot.longitudinal.experimental_release import ConditionalHandoff, ExperimentalRelease, project as project_release
-from openpilot.starpilot.longitudinal.force_stop import StopPlan
-from openpilot.starpilot.longitudinal.force_stop_braking import distance_target, eligible as distance_braking_eligible, kona_eligible, model_approach_target
+from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
+from openpilot.starpilot.longitudinal.enhanced_stop_braking import distance_target, eligible as distance_braking_eligible, kona_eligible, model_approach_target
 from openpilot.starpilot.longitudinal.follow_jerk import FollowJerk
 from openpilot.starpilot.longitudinal.highlander_cruise import owner_for as highlander_cruise_owner
 from openpilot.starpilot.longitudinal.lead_takeoff import LeadTakeoff, project as project_takeoff
@@ -171,6 +171,7 @@ class LongitudinalPlanner:
     self.previous_manual_cruise_kph: float | None = None
     self.manual_cruise_step_until_ns = 0
     self.output_a_target = init_a
+    self.extra_boost_mps2 = 0.
     self.output_should_stop = False
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
@@ -600,7 +601,10 @@ class LongitudinalPlanner:
                    not (converge or traffic_mode is True) or self.personality_boost_scale == 0.0),
       scale=self.personality_boost_scale, converge=converge,
       follow_seconds=float(self.mpc.params[0, 4]) if converge else None,
-      uncapped=ceiling.effective_mps is None and navigation_target is None)
+      uncapped=ceiling.effective_mps is None and navigation_target is None,
+      slc_limited=ceiling.effective_mps is not None and navigation_target is None)
+    extra_boost_model = encouraged_model
+    personality_model = output_a_target_e2e
     if boost_blocked or relaxed or traffic_mode is True or self.personality_boost_scale == 0.0:
       self.personality_accel_boost.reset()
     else:
@@ -631,6 +635,8 @@ class LongitudinalPlanner:
 
     mpc_source = self.mpc.source
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
+    extra_boost_ceiling = min(extra_boost_model, output_a_target)
+    without_extra_boost = max(manual_model, personality_model)
     # A curve candidate alone cannot own driver feedback. Lead/e2e braking and
     # an equal or lower SLC ceiling retain their own attribution.
     self.last_curve_ceiling_applied = (curve.effective_mps is not None and self.a_cruise < output_a_target_mpc and
@@ -695,6 +701,10 @@ class LongitudinalPlanner:
       output_a_target = min(output_a_target, max(0., a_prev) + J_CRUISE_VALS[0] * self.dt)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, 0. if downhill_error is not None else accel_ceiling)
 
+    self.extra_boost_mps2 = 0.
+    if (converge and traffic_mode is False and not boost_blocked and not self.output_should_stop and self.output_a_target > 0.):
+      self.extra_boost_mps2 = max(0., min(self.output_a_target, extra_boost_ceiling) - without_extra_boost)
+
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
 
   def publish(self, sm, pm):
@@ -735,5 +745,6 @@ class LongitudinalPlanner:
     hold.forceStopEpisodeMonoTime = self.force_stop_plan.episode_ns
     pm.send('longitudinalPlan', plan_send)
     hold.departureAlertKind, hold.departureAlertMonoTime = self.departure_notifications.sample(sm, self.CP, self)
+    hold.extraBoostMps2 = float(self.extra_boost_mps2)
     pm.send('starpilotLongitudinalPlan', companion)
 

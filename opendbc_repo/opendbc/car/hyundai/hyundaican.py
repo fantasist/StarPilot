@@ -8,15 +8,22 @@ from opendbc.car.hyundai.values import is_blended, CAR, HyundaiFlags
 
 hyundai_checksum = mk_crc8_fun(CRC8J1850, init_crc=0xFD, xor_out=0xDF)
 
-_LEGACY_FCA_RADAR_FW = b"\xf1\x00OSev SCC F-CUP      1.00 1.01 99110-K4000         "
-_LEGACY_FCA_REQUIRED = int(HyundaiFlags.EV | HyundaiFlags.USE_FCA)
+_LEGACY_FCA_RADARS = {
+  CAR.HYUNDAI_KONA_EV: (HyundaiFlags.EV, b"\xf1\x00OSev SCC F-CUP      1.00 1.01 99110-K4000         "),
+  CAR.KIA_NIRO_PHEV_2022: (HyundaiFlags.HYBRID, b"\xf1\x00DEhe SCC FHCUP      1.00 1.00 99110-G5600         "),
+}
 _LEGACY_FCA_EXCLUDED = int(HyundaiFlags.CANFD | HyundaiFlags.CAMERA_SCC)
 
 
 def uses_legacy_fca11(CP):
-  if (CP.brand != 'hyundai' or CP.carFingerprint != CAR.HYUNDAI_KONA_EV or
+  radar = _LEGACY_FCA_RADARS.get(CP.carFingerprint)
+  if radar is None:
+    return False
+  fuel, expected_version = radar
+  required_flags = fuel | HyundaiFlags.USE_FCA
+  if (CP.brand != 'hyundai' or
       not CP.openpilotLongitudinalControl or CP.passive or CP.dashcamOnly or CP.notCar or
-      CP.flags & _LEGACY_FCA_REQUIRED != _LEGACY_FCA_REQUIRED or CP.flags & _LEGACY_FCA_EXCLUDED or is_blended(CP)):
+      CP.flags & required_flags != required_flags or CP.flags & _LEGACY_FCA_EXCLUDED or is_blended(CP)):
     return False
   versions = []
   for fw in CP.carFw:
@@ -26,11 +33,15 @@ def uses_legacy_fca11(CP):
       version = bytes(fw.fwVersion)
       if version.startswith(b'\xf1\x00'):
         versions.append(version)
-  return bool(versions) and all(version == _LEGACY_FCA_RADAR_FW for version in versions)
+  return bool(versions) and all(version == expected_version for version in versions)
 
 
 def _legacy_fca11_checksum(data):
   return -sum(sum(divmod(byte, 16)) for byte in data) & 0xF
+
+
+def i30_camera_quiet(lkas11):
+  return lkas11["CF_Lkas_SysWarning"] == 0 and lkas11["CF_Lkas_LdwsSysState"] in (0, 1, 3)
 
 
 def create_lkas11(packer, frame, CP, apply_torque, steer_req,
@@ -39,10 +50,9 @@ def create_lkas11(packer, frame, CP, apply_torque, steer_req,
                   left_lane_depart, right_lane_depart, ray_lka_icon=None, aol_lka_icon=None, *, i30_hud_owned=False):
   if CP.carFingerprint == CAR.HYUNDAI_I30_2026:
     values = dict(lkas11)
-    if (steer_req and not torque_fault and not lkas11["CF_Lkas_ToiFlt"] and not lkas11["CF_Lkas_ActToi"] and
-        lkas11["CR_Lkas_StrToqReq"] == 0 and
-        (lkas11["CF_Lkas_LdwsSysState"] == lkas11["CF_Lkas_SysWarning"] == 0 or
-         i30_hud_owned and lkas11["CF_Lkas_LdwsSysState"] == lkas11["CF_Lkas_SysWarning"] == 15)):
+    if (not lkas11["CF_Lkas_ToiFlt"] and not lkas11["CF_Lkas_ActToi"] and lkas11["CR_Lkas_StrToqReq"] == 0 and
+        ((steer_req and not torque_fault and i30_camera_quiet(lkas11)) or
+         (i30_hud_owned and lkas11["CF_Lkas_LdwsSysState"] == lkas11["CF_Lkas_SysWarning"] == 15))):
       values["CF_Lkas_LdwsSysState"] = sys_state
       values["CF_Lkas_SysWarning"] = 3 if sys_warning else 0
     values["CR_Lkas_StrToqReq"] = apply_torque
