@@ -17,6 +17,7 @@ from openpilot.common.realtime import config_realtime_process, Priority, Ratekee
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
 
 from opendbc.car import DT_CTRL, structs
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.carlog import carlog
 from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.gm.distance_button import GMDistanceButtons
@@ -212,6 +213,16 @@ class Car:
         self.kona_radar_capture = kona_radar_test.capture_requested(self.params)
 
       def pre_create_hook(cp, candidate, fingerprints, car_fw):
+        if candidate == HYUNDAI_CAR.KIA_EV6_2025 and not is_release and not REPLAY:
+          from openpilot.starpilot.car.hyundai import kona_radar_test, wind_parked_test
+          if wind_parked_test.requested(self.params, cp):
+            self.kona_radar_capture = True
+            cp = kona_radar_test.prepare_capture(cp)
+            self.params.put_bool(kona_radar_test.KEY, False, block=True)
+            if not self.params.get_bool(kona_radar_test.KEY):
+              result = wind_parked_test.probe(*self.can_callbacks, self.startup_diagnostic_admission)
+              cloudlog.event("wind_parked_test", **result)
+            return cp
         if self.kona_radar_capture:
           cloudlog.event("kona_radar_test", phase="passive_capture")
           return kona_radar_test.prepare_capture(cp)
@@ -855,6 +866,11 @@ class Car:
     # TODO: mirror the carState.cruiseState struct?
     CS.vCruise = float(self.v_cruise_helper.v_cruise_kph)
     CS.vCruiseCluster = float(self.v_cruise_helper.v_cruise_cluster_kph)
+    pacifica_eco = getattr(self.CI.CC, 'pacifica_eco', None)
+    if pacifica_eco is not None and pacifica_eco.max_speed_mph is not None and CS.cruiseState.enabled:
+      eco_max_kph = float(pacifica_eco.max_speed_mph * CV.MPH_TO_KPH)
+      CS.vCruise = eco_max_kph
+      CS.vCruiseCluster = eco_max_kph
 
     return CS, RD
 
